@@ -127,6 +127,17 @@ class MultiModalEmbedderConfig(PretrainedConfig):
         feature_extractor_config: Optional[Dict[str, Any]] = None,
         pretrained_feature_extractor: Optional[str] = None,
         freeze_feature_extractor: bool = False,
+        # Multimodal (video + speech) parameters
+        video_feature_extractor_type: Optional[str] = None,
+        pretrained_video_feature_extractor: Optional[str] = None,
+        freeze_video_feature_extractor: bool = False,
+        video_feat_dim: int = 512,
+        audio_feature_extractor_type: Optional[str] = None,
+        pretrained_audio_feature_extractor: Optional[str] = None,
+        freeze_audio_feature_extractor: bool = False,
+        audio_feat_dim: int = 1024,
+        freeze_audio_mapper: bool = False,
+        freeze_video_mapper: bool = False,
         multimodal_mapper_type: Optional[str] = None,
         multimodal_mapper_layer_norm_before: bool = False,
         multimodal_mapper_layer_norm: bool = False,
@@ -165,6 +176,17 @@ class MultiModalEmbedderConfig(PretrainedConfig):
         self.feature_extractor_config = feature_extractor_config
         self.pretrained_feature_extractor = pretrained_feature_extractor
         self.freeze_feature_extractor = freeze_feature_extractor
+
+        self.video_feature_extractor_type = video_feature_extractor_type
+        self.pretrained_video_feature_extractor = pretrained_video_feature_extractor
+        self.freeze_video_feature_extractor = freeze_video_feature_extractor
+        self.video_feat_dim = video_feat_dim
+        self.audio_feature_extractor_type = audio_feature_extractor_type
+        self.pretrained_audio_feature_extractor = pretrained_audio_feature_extractor
+        self.freeze_audio_feature_extractor = freeze_audio_feature_extractor
+        self.audio_feat_dim = audio_feat_dim
+        self.freeze_audio_mapper = freeze_audio_mapper
+        self.freeze_video_mapper = freeze_video_mapper
 
         self.multimodal_mapper_type = multimodal_mapper_type
         self.multimodal_mapper_layer_norm_before = multimodal_mapper_layer_norm_before
