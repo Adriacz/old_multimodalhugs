@@ -23,7 +23,8 @@ from multimodalhugs.processors import (
     Image2TextTranslationProcessor,
     Text2TextTranslationProcessor,
     Features2TextTranslationProcessor,
-    Speech2TextTranslationProcessor
+    Speech2TextTranslationProcessor,
+    MultimodalTranslationProcessor
 )
 
 import multimodalhugs.models
@@ -50,6 +51,8 @@ AutoProcessor.register("text2text_translation_processor", Text2TextTranslationPr
 Speech2TextTranslationProcessor.register_for_auto_class()
 AutoProcessor.register("speech2text_processor", Speech2TextTranslationProcessor)
 
+MultimodalTranslationProcessor.register_for_auto_class()
+AutoProcessor.register("multimodal_processor", MultimodalTranslationProcessor)
 
 import logging
 import os
