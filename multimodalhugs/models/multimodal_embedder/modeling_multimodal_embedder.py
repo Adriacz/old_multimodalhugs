@@ -62,7 +62,7 @@ class MultiModalEmbedderModel(PreTrainedModel):
         self.bos_token_id = config.bos_token_id if config.bos_token_id is not None else config.decoder_start_token_id
         self._init_backbone(config)
         self.max_length = config.max_length
-        self.post_init()
+        self.post_init() 
 
     def _init_feature_extractor(self, config):
         """
@@ -71,6 +71,7 @@ class MultiModalEmbedderModel(PreTrainedModel):
         **Args:**
         - `config` (MultiModalEmbedderConfig): Model configuration.
         """
+        # Unimodal feature extractor (backwards compatible)
         if config.feature_extractor_type:
             self.feature_extractor = FeatureExtractor(
                 feature_extractor_type=config.feature_extractor_type,
@@ -81,18 +82,39 @@ class MultiModalEmbedderModel(PreTrainedModel):
         else:
             self.feature_extractor = None
 
-        if self.feature_extractor is not None:
-            self.is_parallelizable = self.is_parallelizable and getattr(self.feature_extractor, "is_parallelizable", True)
-            self._no_split_modules = self._no_split_modules + (getattr(self.feature_extractor, "_no_split_modules", []) or [])
-            self._keep_in_fp32_modules = self._keep_in_fp32_modules + (getattr(self.feature_extractor, "_keep_in_fp32_modules", []) or [])
+        # Multimodal: video feature extractor
+        if getattr(config, 'video_feature_extractor_type', None):
+            self.video_feature_extractor = FeatureExtractor(
+                feature_extractor_type=config.video_feature_extractor_type,
+                pretrained_module=config.pretrained_video_feature_extractor,
+            )
+            set_module_parameters(self.video_feature_extractor, freeze=config.freeze_video_feature_extractor)
+        else:
+            self.video_feature_extractor = None
+
+        # Multimodal: audio feature extractor
+        if getattr(config, 'audio_feature_extractor_type', None):
+            self.audio_feature_extractor = FeatureExtractor(
+                feature_extractor_type=config.audio_feature_extractor_type,
+                pretrained_module=config.pretrained_audio_feature_extractor,
+            )
+            set_module_parameters(self.audio_feature_extractor, freeze=config.freeze_audio_feature_extractor)
+        else:
+            self.audio_feature_extractor = None
+
+        for extractor in [self.feature_extractor, self.video_feature_extractor, self.audio_feature_extractor]:
+            if extractor is not None:
+                self.is_parallelizable = self.is_parallelizable and getattr(extractor, "is_parallelizable", True)
+                self._no_split_modules = self._no_split_modules + (getattr(extractor, "_no_split_modules", []) or [])
+                self._keep_in_fp32_modules = self._keep_in_fp32_modules + (getattr(extractor, "_keep_in_fp32_modules", []) or [])
 
     def _init_multimodal_mapper(self, config):
         """
         **Initialize the Visual-Language (VL) Mapper.**
-
         **Args:**
         - `config` (MultiModalEmbedderConfig): Model configuration.
         """
+        # Unimodal mapper (backwards compatible)
         if config.multimodal_mapper_type is not None:
             self.multimodal_mapper = MultimodalMapper(
                 feat_dim=config.feat_dim,
@@ -109,6 +131,42 @@ class MultiModalEmbedderModel(PreTrainedModel):
             set_module_parameters(self.multimodal_mapper, freeze=config.freeze_multimodal_mapper)
         else:
             self.multimodal_mapper = None
+
+        # Multimodal: video mapper
+        if getattr(config, 'video_feature_extractor_type', None) and config.multimodal_mapper_type is not None:
+            self.video_mapper = MultimodalMapper(
+                feat_dim=config.video_feat_dim,
+                output_dim=config.d_model,
+                mapping_layer_type=config.multimodal_mapper_type,
+                layer_norm_before=config.multimodal_mapper_layer_norm_before,
+                adapter_factor=config.multimodal_mapper_factor,
+                p_dropout=config.multimodal_mapper_dropout,
+                layer_norm=config.multimodal_mapper_layer_norm,
+                activation=config.multimodal_mapper_activation,
+                adapter_ksize=config.adapter_ksize,
+                adapter_stride=config.adapter_stride
+            )
+            set_module_parameters(self.video_mapper, freeze=config.freeze_video_mapper)
+        else:
+            self.video_mapper = None
+
+        # Multimodal: audio mapper
+        if getattr(config, 'audio_feature_extractor_type', None) and config.multimodal_mapper_type is not None:
+            self.audio_mapper = MultimodalMapper(
+                feat_dim=config.audio_feat_dim,
+                output_dim=config.d_model,
+                mapping_layer_type=config.multimodal_mapper_type,
+                layer_norm_before=config.multimodal_mapper_layer_norm_before,
+                adapter_factor=config.multimodal_mapper_factor,
+                p_dropout=config.multimodal_mapper_dropout,
+                layer_norm=config.multimodal_mapper_layer_norm,
+                activation=config.multimodal_mapper_activation,
+                adapter_ksize=config.adapter_ksize,
+                adapter_stride=config.adapter_stride
+            )
+            set_module_parameters(self.audio_mapper, freeze=config.freeze_audio_mapper)
+        else:
+            self.audio_mapper = None
 
     def _init_backbone(self, config):
         """
@@ -342,6 +400,7 @@ class MultiModalEmbedderModel(PreTrainedModel):
         output_attentions: Optional[bool] = None,
         output_hidden_states: Optional[bool] = None,
         return_dict: Optional[bool] = None,
+        modality: Optional[list] = None,
     ) -> Union[Tuple[torch.Tensor], Seq2SeqLMOutput]:
         """
         **Forward pass of the MultiModalEmbedderModel.**
@@ -541,6 +600,7 @@ class MultiModalEmbedderModel(PreTrainedModel):
         output_attentions: Optional[bool] = None,
         output_hidden_states: Optional[bool] = None,
         return_dict: Optional[bool] = None,
+        modality: Optional[list] = None,
     ):
         """
         **Encodes the multimodal input and returns encoder outputs.**
@@ -617,16 +677,53 @@ class MultiModalEmbedderModel(PreTrainedModel):
         ```
         """
         if inputs_embeds is None and input_frames is not None:
-            if self.feature_extractor is None:
-                inputs_embeds = input_frames
-            else:
-                inputs_embeds = self.feature_extractor(input_frames)
-                if attention_mask is not None:
-                    B, T = inputs_embeds.shape[:2]
-                    attention_mask = torch.ones((B, T), dtype=attention_mask.dtype, device=attention_mask.device)
-
-        if self.multimodal_mapper is not None and inputs_embeds is not None:
-            inputs_embeds, attention_mask = self.multimodal_mapper(inputs_embeds, attention_mask)
+                # Multimodal mode: use video/audio extractors and mappers per sample
+                if self.video_feature_extractor is not None and self.audio_feature_extractor is not None:
+                    modalities = modality if modality is not None else ["video"] * input_frames.shape[0]
+                    all_embeds = []
+                    all_masks = []
+                    for i, mod in enumerate(modalities):
+                        frame = input_frames[i].unsqueeze(0)
+                        mask = attention_mask[i].unsqueeze(0) if attention_mask is not None else None
+                        if mod == "video":
+                            emb = self.video_feature_extractor(frame)
+                            mapper = self.video_mapper
+                        else:
+                            emb = self.audio_feature_extractor(frame)
+                            if mask is not None:
+                                B, T = emb.shape[:2]
+                                mask = torch.ones((1, T), dtype=mask.dtype, device=mask.device)
+                            mapper = self.audio_mapper
+                        if mapper is not None:
+                            emb, mask = mapper(emb, mask)
+                        all_embeds.append(emb.squeeze(0))
+                        all_masks.append(mask.squeeze(0) if mask is not None else None)
+                    max_len = max(e.shape[0] for e in all_embeds)
+                    feat_dim = all_embeds[0].shape[-1]
+                    padded_embeds = torch.zeros(len(all_embeds), max_len, feat_dim,
+                                               dtype=all_embeds[0].dtype, device=all_embeds[0].device)
+                    padded_masks = torch.zeros(len(all_masks), max_len,
+                                              dtype=torch.long, device=all_embeds[0].device)
+                    for i, (emb, mask) in enumerate(zip(all_embeds, all_masks)):
+                        padded_embeds[i, :emb.shape[0]] = emb
+                        if mask is not None:
+                            padded_masks[i, :mask.shape[0]] = mask
+                    inputs_embeds = padded_embeds
+                    attention_mask = padded_masks
+                # Unimodal mode (backwards compatible)
+                elif self.feature_extractor is None:
+                    inputs_embeds = input_frames
+                else:
+                    inputs_embeds = self.feature_extractor(input_frames)
+                    if attention_mask is not None:
+                        B, T = inputs_embeds.shape[:2]
+                        attention_mask = torch.ones((B, T), dtype=attention_mask.dtype, device=attention_mask.device)
+                    if self.multimodal_mapper is not None:
+                        inputs_embeds, attention_mask = self.multimodal_mapper(inputs_embeds, attention_mask)
+            # Only apply unimodal mapper if not in multimodal mode
+            if self.multimodal_mapper is not None and inputs_embeds is not None \
+                    and self.video_feature_extractor is None:
+                inputs_embeds, attention_mask = self.multimodal_mapper(inputs_embeds, attention_mask)
 
         if inputs_embeds is None:
             inputs_embeds = self.get_backbone_encoder.embed_tokens(input_ids)
@@ -723,7 +820,9 @@ class MultiModalEmbedderModel(PreTrainedModel):
         encoder_prompt_length_padding_mask = kwargs.get('encoder_prompt_length_padding_mask', None)
         if encoder_prompt_length_padding_mask is not None:
             model_inputs["encoder_prompt_length_padding_mask"] = encoder_prompt_length_padding_mask
-
+        modality = kwargs.get('modality', None)
+        if modality is not None:
+            model_inputs["modality"] = modality
         return model_inputs
 
     def get_encoder(self):
