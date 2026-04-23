@@ -246,38 +246,46 @@ class MultiModalEmbedderModel(PreTrainedModel):
 
         return audio_embeds, audio_padding_mask
 
-    def _fuse_modalities(self, video_embeds, video_mask, audio_embeds, audio_mask):
-        """
-        **Fuse video and audio embeddings by temporal concatenation.**
-
-        Both tensors are `(B, T, d_model)` at this point. The result is
-        `(B, T_v' + T_a', d_model)`. Samples where one modality is all-padding
-        contribute nothing — the attention mask ensures the encoder ignores them.
-
-        **Args:**
-        - `video_embeds` (Optional[torch.Tensor]): Shape `(B, T_v', d_model)`.
-        - `video_mask` (Optional[torch.Tensor]): Shape `(B, T_v')`.
-        - `audio_embeds` (Optional[torch.Tensor]): Shape `(B, T_a', d_model)`.
-        - `audio_mask` (Optional[torch.Tensor]): Shape `(B, T_a')`.
-
-        **Returns:**
-        - Tuple of (fused embeddings `(B, T_v'+T_a', d_model)`, fused mask `(B, T_v'+T_a')`).
-        """
-        if video_embeds is not None and audio_embeds is not None:
-            fused_embeds = torch.cat([video_embeds, audio_embeds], dim=1)
-            if video_mask is not None and audio_mask is not None:
-                fused_mask = torch.cat([video_mask, audio_mask], dim=1)
-            else:
-                fused_mask = None
-            return fused_embeds, fused_mask
-
-        if video_embeds is not None:
-            return video_embeds, video_mask
-
-        if audio_embeds is not None:
-            return audio_embeds, audio_mask
-
+   def _fuse_modalities(self, video_embeds, video_mask, audio_embeds, audio_mask):
+    """
+    **Select a single modality per forward pass via uniform random sampling.**
+    
+    During training, if both modalities are present, samples ~ U(0, 1) and
+    routes the batch through the video branch if < 0.5, otherwise audio.
+    Decision is taken at batch level — all samples in the batch share the
+    same modality on a given forward pass.
+    
+    During inference (`self.training == False`), the caller is expected to
+    pass only the active modality; the other must be None.
+    
+    **Args:**
+    - `video_embeds` (Optional[torch.Tensor]): Shape `(B, T_v', d_model)`.
+    - `video_mask` (Optional[torch.Tensor]): Shape `(B, T_v')`.
+    - `audio_embeds` (Optional[torch.Tensor]): Shape `(B, T_a', d_model)`.
+    - `audio_mask` (Optional[torch.Tensor]): Shape `(B, T_a')`.
+    
+    **Returns:**
+    - Tuple of (selected embeddings `(B, T, d_model)`, selected mask `(B, T)`).
+    """
+    # Unimodal cases: nothing to sample
+    if video_embeds is None and audio_embeds is None:
         raise ValueError("Both video_embeds and audio_embeds are None — cannot fuse.")
+    if video_embeds is None:
+        return audio_embeds, audio_mask
+    if audio_embeds is None:
+        return video_embeds, video_mask
+    
+    # Both modalities present — only expected during training
+    if not self.training:
+        raise ValueError(
+            "Both modalities provided during inference. "
+            "At eval time, pass only the active modality (set the other to None)."
+        )
+    
+    # Training: uniform random modality selection (batch-level)
+    if torch.rand(1).item() < 0.5:
+        return video_embeds, video_mask
+    return audio_embeds, audio_mask
 
     def get_input_embeddings(self):
         """
