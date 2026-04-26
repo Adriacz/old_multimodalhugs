@@ -9,6 +9,7 @@ from .setup_utils import (
     resolve_setup_paths, resolve_update_choice, print_artifact_summary
 )
 
+import multimodalhugs.models
 from multimodalhugs.data.datasets.multimodal_dataset import MultimodalDataset, MultimodalDatasetConfig
 from multimodalhugs.processors import Video2TextTranslationProcessor, Speech2TextTranslationProcessor
 from multimodalhugs.processors.multimodal_preprocessor import MultimodalVideoAudioProcessor
